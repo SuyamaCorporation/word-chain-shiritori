@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>しりとりCPU対戦</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans JP", sans-serif; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .grad {
+    background: linear-gradient(135deg, #fdf2f8 0%, #fbcfe8 35%, #f9a8d4 70%, #fda4af 100%);
+    min-height: 100vh;
+  }
+  .chain-item {
+    background: rgba(255, 255, 255, 0.7);
+    border-radius: 14px;
+    padding: 10px 14px;
+    display: inline-block;
+    margin: 4px;
+    animation: chainPop 0.4s ease-out;
+    box-shadow: 0 3px 10px rgba(244, 114, 182, 0.2);
+  }
+  .chain-item.player { background: linear-gradient(135deg, #fef3c7, #fbcfe8); }
+  .chain-item.cpu { background: linear-gradient(135deg, #e0f2fe, #ddd6fe); }
+  @keyframes chainPop {
+    0% { transform: scale(0.5) translateY(10px); opacity: 0; }
+    60% { transform: scale(1.1) translateY(0); }
+    100% { transform: scale(1); opacity: 1; }
+  }
+  .chain-arrow {
+    color: #ec4899;
+    margin: 0 -2px;
+    font-weight: bold;
+  }
+  .thinking-dots span {
+    display: inline-block;
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: #ec4899;
+    margin: 0 2px;
+    animation: dot 1.2s infinite ease-in-out;
+  }
+  .thinking-dots span:nth-child(2) { animation-delay: 0.2s; }
+  .thinking-dots span:nth-child(3) { animation-delay: 0.4s; }
+  @keyframes dot {
+    0%, 80%, 100% { transform: scale(0.6); opacity: 0.5; }
+    40% { transform: scale(1.2); opacity: 1; }
+  }
+  .input-pink {
+    background: white;
+    border: 2px solid #f9a8d4;
+    border-radius: 12px;
+    padding: 12px 16px;
+    font-size: 1.2rem;
+    color: #831843;
+    transition: border 0.15s;
+  }
+  .input-pink:focus { outline: none; border-color: #ec4899; box-shadow: 0 0 12px rgba(236, 72, 153, 0.3); }
+  .btn-pink {
+    background: linear-gradient(135deg, #ec4899, #be185d);
+    color: white;
+    padding: 12px 24px;
+    border-radius: 12px;
+    font-weight: bold;
+    transition: transform 0.1s;
+    cursor: pointer;
+  }
+  .btn-pink:hover { transform: translateY(-2px); }
+  .btn-pink:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+  .status-card {
+    background: rgba(255, 255, 255, 0.7);
+    border-radius: 14px;
+    padding: 10px 14px;
+  }
+</style>
+</head>
+<body class="grad py-6 px-4 text-pink-900">
+<main class="max-w-2xl mx-auto">
+  <header class="mb-4 text-center">
+    <h1 class="text-3xl font-bold text-pink-700">🌸 しりとりCPU対戦</h1>
+    <p class="text-sm text-pink-600 mt-1">ひらがな入力 / CPUと対戦 / 内蔵辞書300語</p>
+  </header>
+
+  <section class="grid grid-cols-3 gap-2 mb-4" aria-label="ステータス">
+    <div class="status-card text-center">
+      <div class="text-xs text-pink-600">ターン</div>
+      <div id="turn-disp" class="text-xl font-bold text-pink-800" aria-live="polite">あなた</div>
+    </div>
+    <div class="status-card text-center">
+      <div class="text-xs text-pink-600">連続記録</div>
+      <div id="streak" class="text-xl font-bold text-pink-800 mono">0</div>
+    </div>
+    <div class="status-card text-center">
+      <div class="text-xs text-pink-600">最高記録</div>
+      <div id="best" class="text-xl font-bold text-amber-600 mono">0</div>
+    </div>
+  </section>
+
+  <section class="bg-white/60 rounded-2xl p-4 mb-4 min-h-[180px]" aria-label="しりとりチェイン">
+    <h2 class="text-sm font-bold text-pink-700 mb-2">チェイン</h2>
+    <div id="chain" class="leading-loose" aria-live="polite"></div>
+    <div id="thinking" class="hidden mt-2 text-pink-600 text-sm">
+      CPUが考え中<span class="thinking-dots"><span></span><span></span><span></span></span>
+    </div>
+  </section>
+
+  <section class="bg-white/50 rounded-2xl p-4 mb-4" aria-label="入力">
+    <div class="text-xs text-pink-600 mb-2">次の文字: <span id="next-char" class="font-bold text-pink-800 text-lg" aria-live="polite">-</span></div>
+    <div class="flex gap-2">
+      <input id="word-input" class="input-pink flex-1" type="text" placeholder="ひらがなで入力" aria-label="しりとり単語入力（ひらがな）" autocomplete="off">
+      <button id="submit-btn" class="btn-pink" aria-label="単語を送信">送信</button>
+    </div>
+    <p id="msg" class="text-sm text-rose-600 mt-2 min-h-[1.2em]" aria-live="polite"></p>
+  </section>
+
+  <section class="bg-white/40 rounded-2xl p-3 flex justify-between items-center" aria-label="ゲーム制御">
+    <p class="text-xs text-pink-600 italic">「ん」で終わったら負け。辞書にない語・既出語も負け。</p>
+    <button id="restart-btn" class="text-sm text-pink-700 underline hover:text-pink-900" aria-label="ゲームをリスタート">🔄 リセット</button>
+  </section>
+</main>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => document.querySelectorAll(s);
+const KEY = 'word-chain-shiritori:records';
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+// 内蔵辞書 約300語（ひらがな名詞・「ん」終わり除外）
+// 食べ物 / 動物 / 物名前 / 植物 / 場所
+const DICT = [
+  // 食べ物 (60)
+  'りんご','ばなな','みかん','すいか','ぶどう','いちご','めろん','ぱいなっぷる','れもん','きうい',
+  'もも','なし','びわ','かき','ぐみ','まんご','ぱぱいや','らいち','あんず','うめ',
+  'やさい','にんじん','じゃがいも','たまねぎ','きゃべつ','れたす','とまと','きゅうり','なす','ぴーまん',
+  'かぼちゃ','ごぼう','れんこん','だいこん','ほうれんそう','こまつな','せろり','ぱせり','しいたけ','まいたけ',
+  'ぱん','こめ','うどん','そば','らーめん','ぱすた','すぱげてぃ','かれー','すーぷ','さらだ',
+  'おにぎり','すし','てんぷら','とんかつ','からあげ','やきとり','すきやき','しゃぶしゃぶ','たこやき','おこのみやき',
+
+  // 動物 (60)
+  'いぬ','ねこ','うさぎ','はむすたー','りす','きつね','たぬき','くま','おおかみ','しか',
+  'うま','うし','ぶた','ひつじ','やぎ','にわとり','あひる','がちょう','しちめんちょう','うずら',
+  'らいおん','とら','ひょう','ちーた','ぱんだ','こあら','かんがるー','こあてぃ','すろーろりす','すかんく',
+  'ぞう','きりん','さい','かば','わに','とかげ','かめ','へび','いぐあな','かめれおん',
+  'いるか','くじら','さめ','たこ','いか','まぐろ','さば','あじ','さけ','たい',
+  'えび','かに','ほたて','あさり','しじみ','うに','なまこ','ひとで','くらげ','うみがめ',
+
+  // 物名前 / 道具 (60)
+  'えんぴつ','けしごむ','のーと','ふでばこ','じょうぎ','こんぱす','まーかー','ぼーるぺん','まんねんひつ','くりっぷ',
+  'いす','つくえ','たな','たんす','ほんだな','そふぁ','べっど','まくら','ふとん','けっと',
+  'てれび','れいぞうこ','せんたくき','そうじき','でんしれんじ','とーすたー','こんろ','すいはんき','ぽっと','けとる',
+  'すまほ','たぶれっと','ぱそこん','きーぼーど','まうす','もにたー','すぴーかー','いやほん','へっどせっと','うぇぶかめら',
+  'かばん','りゅっく','とーと','ぽーち','すーつけーす','さいふ','てちょう','すまーとうぉっち','とけい','めがね',
+  'かさ','ぼうし','てぶくろ','まふらー','まれ','まきゅあ','ねくたい','べると','すかーふ','すりっぱ',
+
+  // 植物 / 自然 (50)
+  'さくら','うめ','つばき','あさがお','ひまわり','ちゅーりっぷ','ばら','ゆり','こすもす','たんぽぽ',
+  'すみれ','あじさい','きく','らん','すずらん','ぱんじー','びおら','まりーごーるど','るぴなす','せんとーれあ',
+  'まつ','すぎ','ひのき','けやき','いちょう','もみじ','かえで','くす','さくら','たけ',
+  'こけ','しだ','つた','あおい','くろーばー','たかさご','すずめのてっぽう','れんげ','すぎな','よもぎ',
+  'やま','かわ','うみ','みずうみ','たき','はま','いそ','たに','もり','はやし',
+
+  // 場所 / 建物 (40)
+  'がっこう','びょういん','こうえん','こうばん','えき','くうこう','みなと','ばすてい','たくしー','ふぇりー',
+  'みせ','すーぱー','こんびに','ぱんや','ほんや','はなや','やおや','さかなや','にくや','くつや',
+  'おてら','じんじゃ','きょうかい','びじゅつかん','はくぶつかん','としょかん','たいいくかん','たいかん','ぷーる','じむ',
+  'ほてる','りょかん','れすとらん','かふぇ','ばー','いざかや','うどんや','そばや','すしや','らーめんや',
+
+  // その他 (30)
+  'そら','くも','ほし','つき','ひかり','にじ','かみなり','あめ','ゆき','かぜ',
+  'うた','おどり','まんが','あにめ','えいが','どらま','げーむ','すぽーつ','ぴあの','ぎたー',
+  'ばいおりん','たいこ','とらんぺっと','ふるーと','はーぷ','まりんば','しんばる','どらむ','うくれれ','まんどりん',
+];
+
+// 重複削除 + 「ん」終わり除外
+const dictSet = new Set();
+const cleanDict = [];
+DICT.forEach(w => {
+  if (!w || w.endsWith('ん')) return;
+  if (dictSet.has(w)) return;
+  dictSet.add(w);
+  cleanDict.push(w);
+});
+
+// 末尾正規化（小書き・伸ばし棒）
+function lastChar(w) {
+  if (!w) return '';
+  let c = w[w.length - 1];
+  // 伸ばし棒なら一つ前を見る
+  if (c === 'ー' && w.length >= 2) c = w[w.length - 2];
+  // 小書き→大書きへ変換
+  const SMALL = { 'ぁ':'あ','ぃ':'い','ぅ':'う','ぇ':'え','ぉ':'お','ゃ':'や','ゅ':'ゆ','ょ':'よ','っ':'つ' };
+  if (SMALL[c]) c = SMALL[c];
+  return c;
+}
+
+let chain = [];
+let usedWords = new Set();
+let turn = 'player';
+let streak = 0;
+let best = 0;
+let gameOver = false;
+
+function loadRecords() {
+  try {
+    const v = JSON.parse(localStorage.getItem(KEY) || 'null');
+    if (v && typeof v.best === 'number') best = v.best;
+  } catch (e) {}
+  $('#best').textContent = best;
+}
+function saveRecords() {
+  try { localStorage.setItem(KEY, JSON.stringify({ best })); } catch (e) {}
+}
+
+function renderChain() {
+  const c = $('#chain');
+  c.innerHTML = '';
+  chain.forEach((item, i) => {
+    if (i > 0) {
+      const arrow = document.createElement('span');
+      arrow.className = 'chain-arrow';
+      arrow.textContent = '→';
+      c.appendChild(arrow);
+    }
+    const span = document.createElement('span');
+    span.className = 'chain-item ' + (item.who === 'player' ? 'player' : 'cpu');
+    span.setAttribute('aria-label', (item.who === 'player' ? 'あなた: ' : 'CPU: ') + item.word);
+    // CPU/player の word は escapeHtml で innerHTML 安全化
+    span.innerHTML = `<span class="text-xs text-pink-500">${item.who === 'player' ? '👤' : '🤖'}</span> ${escapeHtml(item.word)}`;
+    c.appendChild(span);
+  });
+  if (chain.length === 0) {
+    c.innerHTML = '<span class="text-pink-400 italic">ゲーム開始！ 最初の単語を入力してください</span>';
+  }
+}
+
+function updateNextChar() {
+  if (chain.length === 0) {
+    $('#next-char').textContent = '自由';
+  } else {
+    $('#next-char').textContent = lastChar(chain[chain.length - 1].word);
+  }
+}
+
+function updateTurn() {
+  $('#turn-disp').textContent = turn === 'player' ? 'あなた' : 'CPU';
+}
+
+function setMsg(t, isError) {
+  const m = $('#msg');
+  m.textContent = t || '';
+  m.className = 'text-sm mt-2 min-h-[1.2em] ' + (isError ? 'text-rose-600 font-bold' : 'text-pink-600');
+}
+
+function isHiragana(s) {
+  return /^[ぁ-ゖー]+$/.test(s);
+}
+
+function endGame(reason, winner) {
+  gameOver = true;
+  $('#submit-btn').disabled = true;
+  $('#word-input').disabled = true;
+  if (winner === 'player') {
+    setMsg('🎉 あなたの勝ち！ ' + reason);
+  } else {
+    setMsg('💔 CPUの勝ち。' + reason, true);
+  }
+  if (streak > best) {
+    best = streak;
+    saveRecords();
+    $('#best').textContent = best;
+  }
+}
+
+function cpuThink() {
+  const needChar = lastChar(chain[chain.length - 1].word);
+  // 辞書から先頭文字一致 & 未使用 & 「ん」終わりでない語を抽出
+  const candidates = cleanDict.filter(w => {
+    if (usedWords.has(w)) return false;
+    if (w[0] !== needChar) return false;
+    return true;
+  });
+  // CPU が「ん」終わりは除外済（cleanDict段階）
+  if (candidates.length === 0) {
+    // CPU 詰み = プレイヤー勝利
+    setTimeout(() => {
+      $('#thinking').classList.add('hidden');
+      endGame('CPUが続けられない単語に追い込みました！', 'player');
+    }, 800);
+    return;
+  }
+  // ランダム選択
+  const word = candidates[Math.floor(Math.random() * candidates.length)];
+  $('#thinking').classList.remove('hidden');
+  setTimeout(() => {
+    $('#thinking').classList.add('hidden');
+    chain.push({ who: 'cpu', word });
+    usedWords.add(word);
+    streak++;
+    $('#streak').textContent = streak;
+    renderChain();
+    updateNextChar();
+    turn = 'player';
+    updateTurn();
+    setMsg('CPUが「' + word + '」と言った！ 次の文字: ' + lastChar(word));
+    $('#word-input').focus();
+  }, 700 + Math.random() * 600);
+}
+
+function submit() {
+  if (gameOver) return;
+  const input = $('#word-input');
+  const raw = input.value.trim();
+  if (!raw) {
+    setMsg('単語を入力してください', true);
+    return;
+  }
+  if (!isHiragana(raw)) {
+    setMsg('ひらがなで入力してください', true);
+    return;
+  }
+  if (chain.length > 0) {
+    const need = lastChar(chain[chain.length - 1].word);
+    if (raw[0] !== need) {
+      setMsg('「' + need + '」で始まる単語にしてください', true);
+      return;
+    }
+  }
+  if (usedWords.has(raw)) {
+    setMsg('「' + raw + '」は既に使われた語です', true);
+    endGame('既出語を使ったため負け。', 'cpu');
+    return;
+  }
+  if (raw.endsWith('ん')) {
+    chain.push({ who: 'player', word: raw });
+    renderChain();
+    setMsg('「ん」で終わったので負け…', true);
+    endGame('「ん」で終わったため負け。', 'cpu');
+    input.value = '';
+    return;
+  }
+  if (!dictSet.has(raw)) {
+    setMsg('「' + raw + '」は辞書にありません', true);
+    return;
+  }
+  // 受理
+  chain.push({ who: 'player', word: raw });
+  usedWords.add(raw);
+  streak++;
+  $('#streak').textContent = streak;
+  renderChain();
+  updateNextChar();
+  input.value = '';
+  turn = 'cpu';
+  updateTurn();
+  setMsg('OK！ CPU の番です…');
+  cpuThink();
+}
+
+function restart() {
+  chain = [];
+  usedWords = new Set();
+  turn = 'player';
+  streak = 0;
+  gameOver = false;
+  $('#streak').textContent = '0';
+  $('#submit-btn').disabled = false;
+  $('#word-input').disabled = false;
+  $('#word-input').value = '';
+  $('#thinking').classList.add('hidden');
+  setMsg('');
+  renderChain();
+  updateNextChar();
+  updateTurn();
+  $('#word-input').focus();
+}
+
+$('#submit-btn').addEventListener('click', submit);
+$('#word-input').addEventListener('keypress', e => { if (e.key === 'Enter') submit(); });
+$('#restart-btn').addEventListener('click', restart);
+
+loadRecords();
+renderChain();
+updateNextChar();
+updateTurn();
+$('#word-input').focus();
+</script>
+</body>
+</html>
